@@ -38,6 +38,24 @@ preferences:
       minimum: 0
       maximum: 300
       default: 0
+  - name: shadePercent
+    title: Shade tolerance (%)
+    description: "A curtain, shade or window whose position differs no more than this from its last position that counted is not seen as moved by hand (measuring errors, e.g. 2 to 3 % hours after it stopped). 0 = every change counts."
+    required: false
+    preferenceType: integer
+    definition:
+      minimum: 0
+      maximum: 50
+      default: 5
+  - name: lightPercent
+    title: Light tolerance (%)
+    description: "A lamp whose level differs no more than this from its last level that counted is not seen as dimmed by hand (a lamp that reports 49 and then 50 %). 0 = every change counts."
+    required: false
+    preferenceType: integer
+    definition:
+      minimum: 0
+      maximum: 50
+      default: 1
 metadata:
   vid: 676d642d-2a71-344b-b868-7fc2f280b763
   mnmn: SmartThingsCommunity

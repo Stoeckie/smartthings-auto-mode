@@ -331,3 +331,89 @@ def test_short_routine_window_applies_to_lamps_and_shades_alike():
     lua.execute('NOW = NOW + 2'); sig(lua, "light:L"); sig(lua, "level:L")
     lua.execute('NOW = NOW + 25'); sig(lua, "level:L")                         # late level of a known lamp
     assert last(lua, "mode") == "manual"
+
+
+def sigv(lua, src, value):
+    lua.execute(f'DRIVER.capability_handlers.autoSignal.signal(nil, Z, {{ args = {{ source = "{src}", value = {value} }} }})')
+
+def zone(lua, prefs="manualMinutes = 120, busySeconds = 120"):
+    lua.execute('HUB = NEW({ id = "h", dni = "automode-hub", prefs = { zones = "", timeZone = "CET" } })')
+    lua.execute('Z = NEW({ id = "z", label = "Curtains", key = "zone:curtains", prefs = { ' + prefs + ' } })')
+    lua.execute('DRIVER.lifecycle_handlers.init(DRIVER, Z)')
+
+def test_closed_curtain_that_reports_one_percent_more_stays_automatic():
+    """1-12-2026: Slide Living Window went from 2 to 3 % hours after closing; the zone turned Manual for 5 hours."""
+    lua = setup(); zone(lua)
+    cmd(lua, "routine")
+    lua.execute('NOW = NOW + 2'); sig(lua, "shade:Slide")           # closing
+    for v in (87, 66, 47, 27, 8, 2):
+        lua.execute('NOW = NOW + 2'); sigv(lua, "shade:Slide", v)
+    lua.execute('NOW = NOW + 2'); sig(lua, "shade:Slide")           # closed
+    lua.execute('NOW = NOW + 6300'); sigv(lua, "shade:Slide", 3)    # the measuring error
+    assert last(lua, "mode") == "auto"
+    lua.execute('NOW = NOW + 600'); sigv(lua, "shade:Slide", 2)
+    assert last(lua, "mode") == "auto"
+
+def test_curtain_moved_more_than_the_tolerance_is_manual():
+    lua = setup(); zone(lua)
+    sigv(lua, "shade:Slide", 2)                                      # first value: the reference
+    assert last(lua, "mode") == "auto"
+    lua.execute('NOW = NOW + 600'); sigv(lua, "shade:Slide", 7)      # 5 % or less
+    assert last(lua, "mode") == "auto"
+    lua.execute('NOW = NOW + 600'); sigv(lua, "shade:Slide", 8)      # 6 % from the last position that counted
+    assert last(lua, "mode") == "manual"
+
+def test_curtain_that_creeps_on_counts_once_it_is_far_enough():
+    lua = setup(); zone(lua)
+    sigv(lua, "shade:Slide", 2)
+    for v in (3, 4, 5, 6, 7):
+        lua.execute('NOW = NOW + 600'); sigv(lua, "shade:Slide", v)
+        assert last(lua, "mode") == "auto"
+    lua.execute('NOW = NOW + 600'); sigv(lua, "shade:Slide", 8)
+    assert last(lua, "mode") == "manual"
+
+def test_lamp_level_one_percent_is_ignored_and_two_percent_is_manual():
+    lua = setup(); zone(lua)
+    sigv(lua, "level:Lamp", 50)
+    lua.execute('NOW = NOW + 600'); sigv(lua, "level:Lamp", 49)
+    assert last(lua, "mode") == "auto"
+    lua.execute('NOW = NOW + 600'); sigv(lua, "level:Lamp", 52)
+    assert last(lua, "mode") == "manual"
+
+def test_tolerance_settings():
+    lua = setup(); zone(lua, "manualMinutes = 120, busySeconds = 120, shadePercent = 10, lightPercent = 0")
+    sigv(lua, "shade:Slide", 2); sigv(lua, "level:Lamp", 50)
+    lua.execute('NOW = NOW + 600'); sigv(lua, "shade:Slide", 12)
+    assert last(lua, "mode") == "auto"
+    lua.execute('NOW = NOW + 600'); sigv(lua, "level:Lamp", 51)     # 0 = every change counts
+    assert last(lua, "mode") == "manual"
+
+def test_signals_without_a_value_count_as_before():
+    lua = setup(); zone(lua)
+    sigv(lua, "shade:Slide", 2)
+    lua.execute('NOW = NOW + 600'); sig(lua, "shade:Slide")          # "opening": someone moved it
+    assert last(lua, "mode") == "manual"
+
+def test_first_value_while_a_routine_acts_is_the_routines_own():
+    """A lamp the routine only dims: its first level (no reference yet) must claim the lamp for the routine."""
+    lua = setup(); zone(lua)
+    cmd(lua, "routine")
+    lua.execute('NOW = NOW + 2'); sigv(lua, "level:Lamp", 48)
+    lua.execute('NOW = NOW + 60'); sigv(lua, "level:Lamp", 50)      # late end level (Hue)
+    assert last(lua, "mode") == "auto"
+    lua.execute('NOW = NOW + 600'); sigv(lua, "level:Lamp", 80)     # by hand
+    assert last(lua, "mode") == "manual"
+
+def test_first_value_after_a_restart_is_only_the_reference():
+    lua = setup(); zone(lua)
+    sigv(lua, "shade:Slide", 3)
+    assert last(lua, "mode") == "auto"
+
+def test_profiles_have_the_tolerance_settings():
+    root = os.path.dirname(SRC)
+    for f in ("automode-zone.yaml", "automode-zone-hold.yaml"):
+        text = open(os.path.join(root, "profiles", f)).read()
+        assert "shadePercent" in text and "lightPercent" in text
+        for line in text.splitlines():
+            if "description:" in line:
+                assert len(line.split("description:", 1)[1].strip().strip('"')) <= 300

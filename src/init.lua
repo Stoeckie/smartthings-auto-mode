@@ -16,7 +16,7 @@ local Driver = require "st.driver"
 local log = require "log"
 local emitq = require "emitq"  -- only changed values go to the hub (see emitq.lua)
 
-local BUILD = "2026-11-18a"
+local BUILD = "2026-12-02a"
 local automode = capabilities["silvervalley08660.autoMode"]
 local autosignal = capabilities["silvervalley08660.autoSignal"]
 local autozones = capabilities["silvervalley08660.autoZones"]
@@ -114,6 +114,48 @@ local function still_starting(dev, kind, now)
 end
 local timers = {} -- device.id -> timer
 
+-- Measuring errors (2-12-2026): a closed curtain reported 3 % instead of 2 % hours after it had stopped, which
+-- turned the curtains Manual for five hours. The hidden rules now send the value along with a level signal
+-- ("level:<id>" of a lamp, "shade:<id>" of a shade), and a value that differs no more than the zone's tolerance
+-- from the last value that counted is ignored. The last value that counted stays the reference, so a device
+-- that creeps on still counts once it is further away than the tolerance. Signals without a value (on/off,
+-- opening/closed, buttons, heating) count as before.
+-- Settings "Shade tolerance (%)" (standard 5) and "Light tolerance (%)" (standard 1); 0 = every change counts.
+local TOLERANCE = { shade = { "shadePercent", 5 }, level = { "lightPercent", 1 } }
+M.TOLERANCE = TOLERANCE
+local levels = {} -- device.id -> { [source] = last value that counted }
+local function tolerance_of(dev, kind)
+  local t = TOLERANCE[kind]
+  if not t then return 0 end
+  local v = tonumber(dev.preferences and dev.preferences[t[1]])
+  if v == nil then return t[2] end
+  return math.max(0, v)
+end
+-- true when this value is to be ignored
+local function within_tolerance(dev, kind, src, val, now)
+  local t = levels[dev.id] or {}
+  levels[dev.id] = t
+  local old = t[src]
+  if old == nil then
+    -- first value since the driver started: nothing to compare with. While a routine is acting it counts as
+    -- before (the routine's own change); otherwise it only becomes the reference (a real manual change also
+    -- shows as on/off or opening/closing, which has no value and always counts).
+    t[src] = val
+    local a = acted[dev.id]
+    return not (a and now <= a + math.max(window_of(dev), start_of(dev, kind == "level" and "light" or kind)))
+  end
+  local tol = tolerance_of(dev, kind)
+  if math.abs(val - old) <= tol then
+    if val ~= old then
+      log.info(string.format("[auto] %s: %s %s -> %s ignored (%s %% or less)", tostring(dev.label), src,
+        tostring(old), tostring(val), tostring(tol)))
+    end
+    return true
+  end
+  t[src] = val
+  return false
+end
+
 local function pref(dev, k, d)
   local v = tonumber(dev.preferences and dev.preferences[k])
   return v or d
@@ -195,6 +237,12 @@ local function handle_signal(_, dev, cmd)
   local kind = src:match("^(%a+):") or "light"
   local now = os.time()
   if kind == "button" then set_manual(dev, src); return end
+  local val = tonumber(cmd.args and cmd.args.value)
+  if kind == "test" then
+    log.info(string.format("[auto] %s: test signal %s value %s", tostring(dev.label), src, tostring(cmd.args and cmd.args.value)))
+    return
+  end
+  if val and within_tolerance(dev, kind, src, val, now) then return end
   local cl = claims[dev.id] or {}
   claims[dev.id] = cl
   local cap = (acted[dev.id] or 0) + window_of(dev)
@@ -406,7 +454,7 @@ end
 -- a removed zone: its timer and bookkeeping go too
 local function device_removed(_, dev)
   if timers[dev.id] then pcall(function() dev.thread:cancel_timer(timers[dev.id]) end) end
-  timers[dev.id], busy[dev.id], acted[dev.id], claims[dev.id] = nil, nil, nil, nil
+  timers[dev.id], busy[dev.id], acted[dev.id], claims[dev.id], levels[dev.id] = nil, nil, nil, nil, nil
   emitq.forget(dev)
 end
 
