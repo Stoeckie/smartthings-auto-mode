@@ -417,3 +417,30 @@ def test_profiles_have_the_tolerance_settings():
         for line in text.splitlines():
             if "description:" in line:
                 assert len(line.split("description:", 1)[1].strip().strip('"')) <= 300
+
+
+def test_double_press_gives_the_zone_back_to_the_routines():
+    """3-12-2026: Hall button, press twice = Automatic again. The button only reports single presses."""
+    lua = setup(); zone(lua)
+    sig(lua, "dbutton:Knop Hall")
+    assert last(lua, "mode") == "manual"                      # one press: Manual, as before
+    lua.execute('NOW = NOW + 2'); sig(lua, "dbutton:Knop Hall")
+    assert last(lua, "mode") == "auto"
+    lua.execute('NOW = NOW + 1'); sig(lua, "light:Hal Trap Licht")   # the lamp the button switched on
+    lua.execute('NOW = NOW + 1'); sig(lua, "light:Hal Trap Licht")   # and off again
+    assert last(lua, "mode") == "auto"
+
+def test_two_single_presses_are_not_a_double_press():
+    lua = setup(); zone(lua)
+    sig(lua, "dbutton:Knop Hall")
+    lua.execute('NOW = NOW + 26'); sig(lua, "dbutton:Knop Hall")     # on, and off half a minute later
+    assert last(lua, "mode") == "manual"
+    lua.execute('NOW = NOW + 2'); sig(lua, "dbutton:Knop Hall")      # now it is one
+    assert last(lua, "mode") == "auto"
+    lua.execute('NOW = NOW + 2'); sig(lua, "dbutton:Knop Hall")      # a third press starts again: Manual
+    assert last(lua, "mode") == "manual"
+
+def test_plain_button_stays_manual_on_two_presses():
+    lua = setup(); zone(lua)
+    sig(lua, "button:Dimmer"); lua.execute('NOW = NOW + 1'); sig(lua, "button:Dimmer")
+    assert last(lua, "mode") == "manual"

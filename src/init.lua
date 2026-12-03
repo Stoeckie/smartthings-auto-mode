@@ -16,7 +16,7 @@ local Driver = require "st.driver"
 local log = require "log"
 local emitq = require "emitq"  -- only changed values go to the hub (see emitq.lua)
 
-local BUILD = "2026-12-02a"
+local BUILD = "2026-12-03a"
 local automode = capabilities["silvervalley08660.autoMode"]
 local autosignal = capabilities["silvervalley08660.autoSignal"]
 local autozones = capabilities["silvervalley08660.autoZones"]
@@ -232,11 +232,31 @@ local function routine_acts(dev, now)
   started[dev.id] = nil
 end
 
+local DOUBLE_PRESS = 4 -- seconds between the two presses as they arrive here (a cloud button is not fast)
+M.DOUBLE_PRESS = DOUBLE_PRESS
+local presses = {} -- device.id -> { src, at } of the last single press of a "dbutton"
 local function handle_signal(_, dev, cmd)
   local src = tostring(cmd.args and cmd.args.source or "")
   local kind = src:match("^(%a+):") or "light"
   local now = os.time()
   if kind == "button" then set_manual(dev, src); return end
+  -- "dbutton:<id>": a button where a double press gives the zone back to the routines (for a button that only
+  -- reports single presses: two presses within DOUBLE_PRESS seconds). One press = Manual, as "button:".
+  -- The lamps the button itself switched on and off again report after that; those changes count as the
+  -- routine's own, like after a mode change.
+  if kind == "dbutton" then
+    local prev = presses[dev.id]
+    if prev and prev.src == src and now - prev.at <= DOUBLE_PRESS then
+      presses[dev.id] = nil
+      log.info("[auto] " .. tostring(dev.label) .. ": double press (" .. src .. ")")
+      routine_acts(dev, now)
+      set_auto(dev)
+    else
+      presses[dev.id] = { src = src, at = now }
+      set_manual(dev, src)
+    end
+    return
+  end
   local val = tonumber(cmd.args and cmd.args.value)
   if kind == "test" then
     log.info(string.format("[auto] %s: test signal %s value %s", tostring(dev.label), src, tostring(cmd.args and cmd.args.value)))
